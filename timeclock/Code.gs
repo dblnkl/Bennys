@@ -16,15 +16,14 @@
  * then Deploy > Manage deployments > pencil icon > Version: New version > Deploy. That keeps the same URL.
  *
  * TABS
- * Employees:    Name | PIN | Commission this week | Commission all time. Add or delete rows (Name and PIN) to
- *               manage staff. The two commission columns fill themselves; don't type in them.
+ * Employees:    Name | PIN | Commission this week | last week | all time. Add or delete rows (Name and PIN) to
+ *               manage staff. The commission columns fill themselves; don't type in them.
  * Shifts:       one row per shift (Name | Clock In | Clock Out | Hours). You can fix times by hand; Hours updates itself.
- * Hours:        per employee: hours this week (since Monday) and hours all time.
+ * Hours:        per employee: hours this week (since Monday), last week (Mon-Sun) and all time.
  * Sales:        one row per completed sale (Time | Employee | Items | Total | Commission).
  *               "Commission" is $500 per Across sold (After Dark too). Change COMMISSION_PER_ACROSS to change it.
  * This Week:    the Sales rows since Monday (fills itself; resets every Monday).
- * Sales Totals: per employee: sales this week (since Monday), sales all time,
- *               and commission last week (Mon-Sun, the amount to pay).
+ * Sales Totals: per employee: sales this week (since Monday), last week (Mon-Sun) and all time.
  * Crafting:     one row per crafting log from the site (Time | Employee | Items).
  * Inventory:    stock per item. Crafting adds, sales subtract. Fix "In Stock" by hand after a count;
  *               add a row (Item name as on the menu, In Stock) to start tracking anything else.
@@ -46,17 +45,18 @@ function setup() {
     return sh;
   };
   // per-employee totals tab, rebuilt each time (formulas only, no data of its own)
-  const totals = (name, headers, src, nameCol, valueCol, timeCol, format) => {
+  // columns: Employee | this week | last week | all time
+  const totals = (name, what, src, nameCol, valueCol, timeCol, format) => {
     const sh = ss.getSheetByName(name) || ss.insertSheet(name);
     sh.clear();
-    sh.getRange('A1:C1').setValues([headers]).setFontWeight('bold');
+    sh.getRange('A1:D1').setValues([['Employee', `${what} this week (since Monday)`, `${what} last week`, `${what} all time`]]);
     sh.setFrozenRows(1);
     const n = `${src}!${nameCol}2:${nameCol}`, v = `${src}!${valueCol}2:${valueCol}`, t = `${src}!${timeCol}2:${timeCol}`;
     sh.getRange('A2').setFormula(`=IFERROR(SORT(UNIQUE(FILTER(${n},${n}<>""))),)`);
-    // MAP runs SUMIFS once per name (SUMIFS inside ARRAYFORMULA gives every row the same total)
-    sh.getRange('B2').setFormula(`=MAP(A2:A,LAMBDA(e,IF(e="",,SUMIFS(${v},${n},e,${t},">="&${MONDAY}))))`);
-    sh.getRange('C2').setFormula(`=MAP(A2:A,LAMBDA(e,IF(e="",,SUMIFS(${v},${n},e))))`);
-    if (format) sh.getRange('B:C').setNumberFormat(format);
+    const cols = weekCols(v, n, t);
+    ['B2', 'C2', 'D2'].forEach((cell, i) => sh.getRange(cell).setFormula(cols[i]));
+    if (format) sh.getRange('B:D').setNumberFormat(format);
+    sh.setColumnWidths(2, 3, 250);
     return sh;
   };
   // Benny's look: dark rows with light Arial text, a Bree Serif header in the tab's neon color
@@ -93,14 +93,13 @@ function setup() {
   sales.setColumnWidth(1, 210).setColumnWidth(3, 420);
   sales.getRange('D2:E').setFontColor('#3ee08a').setFontWeight('bold');
 
-  // Employees: commission next to each name (Sales column E), this week and all time
-  emps.getRange('C1:D1').setValues([['Commission this week', 'Commission all time']]);
-  emps.getRange('C2').setFormula(`=MAP(A2:A,LAMBDA(e,IF(e="",,SUMIFS(Sales!E2:E,Sales!B2:B,e,Sales!A2:A,">="&${MONDAY}))))`);
-  emps.getRange('D2').setFormula(`=MAP(A2:A,LAMBDA(e,IF(e="",,SUMIFS(Sales!E2:E,Sales!B2:B,e))))`);
-  emps.getRange('C:D').setNumberFormat('$#,##0');
-  paint(emps, '#ff2e9a', 4);
-  emps.setColumnWidths(3, 2, 220);
-  emps.getRange('C2:D').setFontColor('#3ee08a').setFontWeight('bold');
+  // Employees: commission next to each name (Sales column E): this week, last week, all time
+  emps.getRange('C1:E1').setValues([['Commission this week', 'Commission last week', 'Commission all time']]);
+  weekCols('Sales!E2:E', 'Sales!B2:B', 'Sales!A2:A', 'A2:A').forEach((f, i) => emps.getRange(2, 3 + i).setFormula(f));
+  emps.getRange('C:E').setNumberFormat('$#,##0');
+  paint(emps, '#ff2e9a', 5);
+  emps.setColumnWidths(3, 3, 220);
+  emps.getRange('C2:E').setFontColor('#3ee08a').setFontWeight('bold');
 
   // This Week: the Sales rows since Monday (formula only, rebuilt each run)
   const week = ss.getSheetByName('This Week') || ss.insertSheet('This Week');
@@ -125,19 +124,22 @@ function setup() {
   inv.setColumnWidth(5, 210);
   inv.getRange('B2:B').setFontWeight('bold').setFontSize(13);
 
-  paint(totals('Hours', ['Employee', 'Hours this week (since Monday)', 'Hours all time'], 'Shifts', 'A', 'D', 'B'), '#ffd60a', 3);
-  const st = totals('Sales Totals', ['Employee', 'Sales this week (since Monday)', 'Sales all time'], 'Sales', 'B', 'D', 'A', '$#,##0');
-  // last week's commission (Mon to Sun), the amount to pay; this week's is on the Employees tab
-  const c = 'Sales!E2:E', n = 'Sales!B2:B', t = 'Sales!A2:A';
-  st.getRange('D1').setValue('Commission last week (to pay)').setFontWeight('bold');
-  st.getRange('D2').setFormula(`=MAP(A2:A,LAMBDA(e,IF(e="",,SUMIFS(${c},${n},e,${t},">="&(${MONDAY}-7),${t},"<"&${MONDAY}))))`);
-  st.getRange('D:D').setNumberFormat('$#,##0');
-  paint(st, '#9b5cff', 4);
-  ['Hours', 'Sales Totals'].forEach(n => ss.getSheetByName(n).setColumnWidths(2, 2, 260));
-  st.setColumnWidth(4, 260);
+  paint(totals('Hours', 'Hours', 'Shifts', 'A', 'D', 'B'), '#ffd60a', 4);
+  paint(totals('Sales Totals', 'Sales', 'Sales', 'B', 'D', 'A', '$#,##0'), '#9b5cff', 4);   // commission is on Employees
 
   const blank = ss.getSheetByName('Sheet1');
   if (blank && blank.getLastRow() === 0) ss.deleteSheet(blank);
+}
+
+// formulas for "this week", "last week" (Mon-Sun before this one) and "all time" per name in `names`.
+// MAP runs SUMIFS once per name (SUMIFS inside ARRAYFORMULA gives every row the same total).
+function weekCols(values, nameCol, timeCol, names = 'A2:A') {
+  const per = cond => `=MAP(${names},LAMBDA(e,IF(e="",,SUMIFS(${values},${nameCol},e${cond}))))`;
+  return [
+    per(`,${timeCol},">="&${MONDAY}`),
+    per(`,${timeCol},">="&(${MONDAY}-7),${timeCol},"<"&${MONDAY}`),
+    per(''),
+  ];
 }
 
 // GET: employee names + who is on shift (no PINs ever leave the sheet)
