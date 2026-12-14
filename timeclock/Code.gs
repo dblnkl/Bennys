@@ -134,7 +134,8 @@ function setup() {
 // formulas for "this week", "last week" (Mon-Sun before this one) and "all time" per name in `names`.
 // MAP runs SUMIFS once per name (SUMIFS inside ARRAYFORMULA gives every row the same total).
 function weekCols(values, nameCol, timeCol, names = 'A2:A') {
-  const per = cond => `=MAP(${names},LAMBDA(e,IF(e="",,SUMIFS(${values},${nameCol},e${cond}))))`;
+  // TRIM: a name typed as "Bailey " still matches sales saved as "Bailey"
+  const per = cond => `=MAP(${names},LAMBDA(e,IF(e="",,SUMIFS(${values},${nameCol},TRIM(e)${cond}))))`;
   return [
     per(`,${timeCol},">="&${MONDAY}`),
     per(`,${timeCol},">="&(${MONDAY}-7),${timeCol},"<"&${MONDAY}`),
